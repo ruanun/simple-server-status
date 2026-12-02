@@ -19,7 +19,7 @@ export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const token = useToken()
-  const [username, setUsername] = useState('admin')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [tsToken, setTsToken] = useState<string | null>(null)

@@ -12,14 +12,18 @@ describe('LoginPage', () => {
     mockFetch({
       'GET /api/public/site': { site_title: '我的探针', show_price: false },
       'GET /api/auth/captcha': { mode: 'none' },
-      'POST /api/auth/login': (body: unknown) =>
-        (body as { password: string }).password === 'password123'
+      'POST /api/auth/login': (body: unknown) => {
+        const b = body as { username: string; password: string }
+        return b.username === 'admin' && b.password === 'password123'
           ? { data: { token: 'tok', username: 'admin' } }
-          : { status: 401, error: { code: 'invalid_credentials', message: '用户名或密码错误' } },
+          : { status: 401, error: { code: 'invalid_credentials', message: '用户名或密码错误' } }
+      },
     })
     const user = userEvent.setup()
     renderWithProviders(<LoginPage />, { route: '/login', path: '/login' })
 
+    expect(screen.getByLabelText('用户名')).toHaveValue('')
+    await user.type(screen.getByLabelText('用户名'), 'admin')
     await user.type(screen.getByLabelText('密码'), 'wrong')
     await user.click(screen.getByRole('button', { name: '登录' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('用户名或密码错误')
@@ -51,6 +55,7 @@ describe('LoginPage', () => {
     renderWithProviders(<LoginPage />, { route: '/login', path: '/login' })
 
     expect(await screen.findByRole('img', { name: '验证码图片' })).toHaveAttribute('src', 'data:image/png;base64,1')
+    await user.type(screen.getByLabelText('用户名'), 'admin')
     await user.type(screen.getByLabelText('密码'), 'password123')
     await user.type(screen.getByLabelText('验证码'), 'XXXX')
     await user.click(screen.getByRole('button', { name: '登录' }))
@@ -85,6 +90,7 @@ describe('LoginPage', () => {
     })
     const user = userEvent.setup()
     renderWithProviders(<LoginPage />, { route: '/login', path: '/login' })
+    await user.type(screen.getByLabelText('用户名'), 'admin')
     await user.type(screen.getByLabelText('密码'), 'password123')
     await waitFor(() => expect(onToken).toBeDefined())
     expect(screen.getByRole('button', { name: '登录' })).toBeDisabled()

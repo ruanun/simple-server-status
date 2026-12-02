@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test'
 
 test('登录后新建服务器并显示安装命令', async ({ page }) => {
   await page.goto('/login')
+  await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('password123')
   await page.getByRole('button', { name: '登录' }).click()
   await expect(page).toHaveURL(/\/admin\/servers/)
@@ -20,6 +21,7 @@ test('登录后新建服务器并显示安装命令', async ({ page }) => {
 
 test('设置公告后首页可见', async ({ page }) => {
   await page.goto('/login')
+  await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('password123')
   await page.getByRole('button', { name: '登录' }).click()
   await expect(page).toHaveURL(/\/admin\/servers/)
@@ -48,6 +50,7 @@ test('通知 Webhook 保存后刷新仍在，发送测试成功并记录', async
   await new Promise<void>((r) => server.listen(18991, '127.0.0.1', r))
   try {
     await page.goto('/login')
+    await page.getByLabel('用户名').fill('admin')
     await page.getByLabel('密码', { exact: true }).fill('password123')
     await page.getByRole('button', { name: '登录' }).click()
     await expect(page).toHaveURL(/\/admin\/servers/)

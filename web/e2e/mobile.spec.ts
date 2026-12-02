@@ -12,6 +12,7 @@ test('390px 宽度下首页与后台无横向滚动', async ({ page }) => {
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
 
   await page.goto('/login')
+  await page.getByLabel('用户名').fill('admin')
   await page.getByLabel('密码', { exact: true }).fill('password123')
   await page.getByRole('button', { name: '登录' }).click()
   await expect(page).toHaveURL(/\/admin\/servers/)

@@ -3,6 +3,7 @@ package collect
 import (
 	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,29 +18,45 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
+type nicCounter struct {
+	in  uint64
+	out uint64
+}
+
 // Collector 采集主机指标；每项指标独立获取，失败时记 0 并限频告警
 type Collector struct {
-	mu      sync.Mutex
-	filter  Filter
-	lastIn  uint64
-	lastOut uint64
-	lastAt  time.Time
-	now     func() time.Time
-	log     *slog.Logger
-	warned  map[string]time.Time
+	mu        sync.Mutex
+	filter    Filter
+	nicPrev   map[string]nicCounter
+	netInAcc  uint64
+	netOutAcc uint64
+	lastAt    time.Time
+	now       func() time.Time
+	netIO     func() ([]gnet.IOCountersStat, error)
+	log       *slog.Logger
+	warned    map[string]time.Time
 }
 
 // New 创建采集器
 func New(log *slog.Logger) *Collector {
-	return &Collector{now: time.Now, log: log, warned: map[string]time.Time{}}
+	return &Collector{
+		now:    time.Now,
+		netIO:  func() ([]gnet.IOCountersStat, error) { return gnet.IOCounters(true) },
+		log:    log,
+		warned: map[string]time.Time{},
+	}
 }
 
-// SetFilter 更新过滤规则，并重置网速基线
+// SetFilter 更新过滤规则；仅在网卡过滤规则变化时重置网速与单卡流量基线
 func (c *Collector) SetFilter(f Filter) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	nicChanged := !slices.Equal(c.filter.NICInclude, f.NICInclude) || !slices.Equal(c.filter.NICExclude, f.NICExclude)
 	c.filter = f
-	c.lastAt = time.Time{}
+	if nicChanged {
+		c.nicPrev = nil
+		c.lastAt = time.Time{}
+	}
 }
 
 // warnf 同一采集项每 10 分钟最多告警一次（调用方需持有 c.mu 或处于单线程测试中）
@@ -170,25 +187,58 @@ func (c *Collector) disks() (list []proto.Disk, total, used uint64) {
 	return list, total, used
 }
 
-// sampleNet 统计允许网卡的累计流量，并根据上次采样计算速率
+// sampleNet 按单张网卡分别计算增量并累加，避免某张虚拟网卡消失或重建导致总计数回退
 func (c *Collector) sampleNet(now time.Time, r *proto.Report) {
-	ios, err := gnet.IOCounters(true)
+	ios, err := c.netIO()
 	if err != nil {
 		c.warnf("net", err)
+		if !c.lastAt.IsZero() {
+			r.NetInTotal, r.NetOutTotal = c.netInAcc, c.netOutAcc
+		}
 		return
 	}
-	var in, out uint64
+	cur := make(map[string]nicCounter, len(ios))
 	for _, s := range ios {
-		if c.filter.NICAllowed(s.Name) {
-			in += s.BytesRecv
-			out += s.BytesSent
+		if !c.filter.NICAllowed(s.Name) {
+			continue
+		}
+		v := cur[s.Name]
+		v.in += s.BytesRecv
+		v.out += s.BytesSent
+		cur[s.Name] = v
+	}
+	if c.lastAt.IsZero() {
+		var in, out uint64
+		for _, v := range cur {
+			in += v.in
+			out += v.out
+		}
+		c.nicPrev = cur
+		c.netInAcc, c.netOutAcc = in, out
+		c.lastAt = now
+		r.NetInTotal, r.NetOutTotal = in, out
+		return
+	}
+	var dIn, dOut uint64
+	for name, v := range cur {
+		prev, ok := c.nicPrev[name]
+		if !ok {
+			// 新出现的网卡只建立基线，避免把已有历史计数一次性计入增量
+			continue
+		}
+		if v.in >= prev.in {
+			dIn += v.in - prev.in
+		}
+		if v.out >= prev.out {
+			dOut += v.out - prev.out
 		}
 	}
-	if !c.lastAt.IsZero() {
-		elapsed := now.Sub(c.lastAt).Seconds()
-		r.NetInSpeed = rate(c.lastIn, in, elapsed)
-		r.NetOutSpeed = rate(c.lastOut, out, elapsed)
-	}
-	c.lastIn, c.lastOut, c.lastAt = in, out, now
-	r.NetInTotal, r.NetOutTotal = in, out
+	elapsed := now.Sub(c.lastAt).Seconds()
+	r.NetInSpeed = rate(0, dIn, elapsed)
+	r.NetOutSpeed = rate(0, dOut, elapsed)
+	c.nicPrev = cur
+	c.netInAcc += dIn
+	c.netOutAcc += dOut
+	c.lastAt = now
+	r.NetInTotal, r.NetOutTotal = c.netInAcc, c.netOutAcc
 }

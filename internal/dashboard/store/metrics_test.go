@@ -76,11 +76,12 @@ func TestTrafficGetSave(t *testing.T) {
 	if _, err := s.GetTraffic(ctx, "a", "2026-03-01"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在时应 ErrNotFound，实际 %v", err)
 	}
-	row := TrafficRow{ServerID: "a", Period: "2026-03-01", In: 10, Out: 20, LastIn: 100, LastOut: 200}
+	row := TrafficRow{ServerID: "a", Period: "2026-03-01", In: 10, Out: 20, LastIn: 100, LastOut: 200, LastBootID: "boot-1"}
 	if err := s.SaveTraffic(ctx, []TrafficRow{row}); err != nil {
 		t.Fatal(err)
 	}
 	row.In = 15
+	row.LastBootID = "boot-2"
 	if err := s.SaveTraffic(ctx, []TrafficRow{row}); err != nil {
 		t.Fatal(err)
 	}

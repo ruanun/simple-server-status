@@ -294,3 +294,28 @@ func TestRebootAndIPChangeEvents(t *testing.T) {
 		t.Fatalf("应记录重启，时间为发现时间 %+v", list)
 	}
 }
+
+func TestAgentTrafficUsesBootIDToDistinguishRebootAndDrop(t *testing.T) {
+	e := newTestEnv(t)
+	s := e.addServer(store.Server{Name: "tx2"})
+	ctx := context.Background()
+
+	// 同一次开机（boot-1）：模拟虚拟网卡消失导致累计计数回退，不应虚增流量
+	e.api.handleHello(ctx, s.ID, "1.2.3.4", proto.Hello{BootID: "boot-1"})
+	e.api.handleReport(ctx, s.ID, proto.Report{Uptime: 1000, NetInTotal: 100_000, NetOutTotal: 80_000})
+	e.api.handleReport(ctx, s.ID, proto.Report{Uptime: 1002, NetInTotal: 100_500, NetOutTotal: 80_300})
+	e.api.handleReport(ctx, s.ID, proto.Report{Uptime: 1004, NetInTotal: 97_000, NetOutTotal: 79_000})
+	e.api.handleReport(ctx, s.ID, proto.Report{Uptime: 1006, NetInTotal: 97_200, NetOutTotal: 79_100})
+	in, out, _, err := e.api.Traffic.Usage(ctx, s.ID, 1)
+	if err != nil || in != 700 || out != 400 {
+		t.Fatalf("未重启回退后流量应为 700/400，实际 %d/%d %v", in, out, err)
+	}
+
+	// 真正重启（boot-2）：新开机后的计数应正常计入
+	e.api.handleHello(ctx, s.ID, "1.2.3.4", proto.Hello{BootID: "boot-2"})
+	e.api.handleReport(ctx, s.ID, proto.Report{Uptime: 15, NetInTotal: 300, NetOutTotal: 200})
+	in, out, _, err = e.api.Traffic.Usage(ctx, s.ID, 1)
+	if err != nil || in != 1000 || out != 600 {
+		t.Fatalf("重启后流量应为 1000/600，实际 %d/%d %v", in, out, err)
+	}
+}

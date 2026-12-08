@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ruanun/simple-server-status/internal/dashboard/incident"
 	"github.com/ruanun/simple-server-status/internal/dashboard/store"
+	"github.com/ruanun/simple-server-status/internal/dashboard/traffic"
 	"github.com/ruanun/simple-server-status/internal/proto"
 )
 
@@ -298,7 +299,19 @@ func (a *API) handleReport(ctx context.Context, id string, r proto.Report) {
 	r.Normalize()
 	p := a.Hub.Report(id, r)
 	a.History.Add(id, p)
-	if err := a.Traffic.Add(ctx, id, srv.TrafficResetDay, r.FilterID, r.NetInTotal, r.NetOutTotal); err != nil {
+	var bootID string
+	if live := a.Hub.Get(id); live.Static != nil {
+		bootID = live.Static.BootID
+	} else if srv.StaticInfo != nil {
+		bootID = srv.StaticInfo.BootID
+	}
+	if err := a.Traffic.Add(ctx, id, srv.TrafficResetDay, traffic.Sample{
+		FilterID: r.FilterID,
+		BootID:   bootID,
+		Uptime:   r.Uptime,
+		InTotal:  r.NetInTotal,
+		OutTotal: r.NetOutTotal,
+	}); err != nil {
 		a.Log.Warn("累计流量失败", "id", id, "err", err)
 	}
 }

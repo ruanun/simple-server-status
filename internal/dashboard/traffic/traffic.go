@@ -42,11 +42,22 @@ func periodKey(t time.Time, resetDay int) string {
 	return PeriodStart(t, resetDay).Format("2006-01-02")
 }
 
+// Sample 一次上报中用于流量累计的字段
+type Sample struct {
+	FilterID string
+	BootID   string
+	Uptime   uint64
+	InTotal  uint64
+	OutTotal uint64
+}
+
 type entry struct {
 	row   store.TrafficRow
 	dirty bool
 	// filterID 当前基线对应的 Agent 网卡过滤器摘要；为空表示尚未确定（刚启动或刚从库中加载）
 	filterID string
+	// lastUptime 上一次上报的开机时长（秒），仅在内存中使用；boot_id 不可用时辅助判断是否重启
+	lastUptime uint64
 }
 
 // Accumulator 在内存中累计流量，定期落库
@@ -82,8 +93,9 @@ func (a *Accumulator) load(ctx context.Context, id, period string) (*entry, erro
 	if errors.Is(err, store.ErrNotFound) {
 		row = store.TrafficRow{ServerID: id, Period: period, LastIn: -1, LastOut: -1}
 		if old != nil {
-			row.LastIn, row.LastOut = old.row.LastIn, old.row.LastOut
+			row.LastIn, row.LastOut, row.LastBootID = old.row.LastIn, old.row.LastOut, old.row.LastBootID
 			e.filterID = old.filterID
+			e.lastUptime = old.lastUptime
 		}
 	} else if err != nil {
 		return nil, err
@@ -94,25 +106,36 @@ func (a *Accumulator) load(ctx context.Context, id, period string) (*entry, erro
 }
 
 // Add 根据 Agent 上报的累计计数更新当前周期流量。
-// filterID 为采集该计数时 Agent 使用的网卡过滤器摘要：与条目记录的不同时说明统计口径已变化，
-// 此时只以本次计数重建基线、不累加，避免把口径变化造成的差值计入流量；条目尚未记录时直接采用
-func (a *Accumulator) Add(ctx context.Context, id string, resetDay int, filterID string, inTotal, outTotal uint64) error {
+// FilterID 与条目记录的不同时说明统计口径已变化，此时只重建基线不累加。
+// 仅在确认发生重启（BootID 变化，或 BootID 不可用且 Uptime 回退）时，才把计数器回退按重启归零处理；
+// 未重启但计数回退（如旧版 Agent 虚拟网卡消失、Agent 升级后默认排除列表变化等）仅重建基线，避免把历史累计流量重复计入
+func (a *Accumulator) Add(ctx context.Context, id string, resetDay int, s Sample) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	e, err := a.load(ctx, id, periodKey(a.now(), resetDay))
 	if err != nil {
 		return err
 	}
-	in, out := toInt64(inTotal), toInt64(outTotal)
-	changed := e.filterID != "" && e.filterID != filterID
-	e.filterID = filterID
+	in, out := toInt64(s.InTotal), toInt64(s.OutTotal)
+	changed := e.filterID != "" && e.filterID != s.FilterID
+	e.filterID = s.FilterID
 	if e.row.LastIn >= 0 && !changed {
-		dIn, dOut := delta(e.row.LastIn, in), delta(e.row.LastOut, out)
+		hasBothBootID := e.row.LastBootID != "" && s.BootID != ""
+		rebooted := hasBothBootID && e.row.LastBootID != s.BootID
+		maybeRebooted := !hasBothBootID && e.lastUptime > 0 && s.Uptime > 0 && s.Uptime < e.lastUptime
+		dIn := delta(e.row.LastIn, in, rebooted, maybeRebooted)
+		dOut := delta(e.row.LastOut, out, rebooted, maybeRebooted)
 		e.row.In += dIn
 		e.row.Out += dOut
 		a.addDaily(id, a.now().Format(time.DateOnly), dIn, dOut)
 	}
 	e.row.LastIn, e.row.LastOut = in, out
+	if s.BootID != "" {
+		e.row.LastBootID = s.BootID
+	}
+	if s.Uptime > 0 {
+		e.lastUptime = s.Uptime
+	}
 	e.dirty = true
 	return nil
 }
@@ -286,10 +309,19 @@ func (a *Accumulator) Run(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-// delta 计算计数增量；计数器回退（重启归零）时以新值作为增量
-func delta(last, cur int64) int64 {
-	if cur < last {
+// delta 计算单次上报的计数增量：
+//   - rebooted 为 true（BootID 明确变化）：主机已重启、计数器从 0 重新累计，直接以新值作为增量；
+//   - cur < last 且 maybeRebooted 为 true（无 BootID 但 Uptime 回退）：按重启归零处理；
+//   - cur < last 且未发生重启：说明存在虚拟网卡消失或口径收窄导致的计数回退，增量记 0（仅重建基线）
+func delta(last, cur int64, rebooted, maybeRebooted bool) int64 {
+	if rebooted {
 		return cur
+	}
+	if cur < last {
+		if maybeRebooted {
+			return cur
+		}
+		return 0
 	}
 	return cur - last
 }

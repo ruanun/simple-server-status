@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -35,8 +36,77 @@ func TestOpenMigratesIdempotently(t *testing.T) {
 	}
 	defer s.Close()
 	var v int
-	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v); err != nil || v != 5 {
+	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v); err != nil || v != 6 {
 		t.Fatalf("schema_version = %d, %v", v, err)
+	}
+}
+
+func TestMigration006BackfillsTrafficBootID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v5.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`CREATE TABLE schema_version (version INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct {
+		v    int
+		file string
+	}{
+		{1, "migrations/001_init.sql"},
+		{2, "migrations/002_enhancements.sql"},
+		{3, "migrations/003_events.sql"},
+		{4, "migrations/004_incidents.sql"},
+		{5, "migrations/005_boot_id.sql"},
+	} {
+		b, err := migrationFS.ReadFile(m.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(string(b)); err != nil {
+			t.Fatalf("执行 %s 失败: %v", m.file, err)
+		}
+		if _, err := raw.Exec(`INSERT INTO schema_version (version) VALUES (?)`, m.v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// s1 有合法 boot_id 且有两个周期；s2 static_info 为空串（非法 JSON）；s3 无 boot_id
+	for _, q := range []string{
+		`INSERT INTO servers (id, name, secret, static_info, created_at, updated_at) VALUES ('s1', 'a', 'sec', '{"boot_id":"boot-abc"}', 1, 1)`,
+		`INSERT INTO servers (id, name, secret, static_info, created_at, updated_at) VALUES ('s2', 'b', 'sec', '', 1, 1)`,
+		`INSERT INTO servers (id, name, secret, static_info, created_at, updated_at) VALUES ('s3', 'c', 'sec', '{"os":"freebsd"}', 1, 1)`,
+		`INSERT INTO traffic_monthly (server_id, period, in_bytes, out_bytes, last_in_total, last_out_total) VALUES ('s1', '2026-11-01', 10, 20, 100, 200)`,
+		`INSERT INTO traffic_monthly (server_id, period, in_bytes, out_bytes, last_in_total, last_out_total) VALUES ('s1', '2026-12-01', 30, 40, 300, 400)`,
+		`INSERT INTO traffic_monthly (server_id, period, in_bytes, out_bytes, last_in_total, last_out_total) VALUES ('s2', '2026-12-01', 1, 2, 10, 20)`,
+		`INSERT INTO traffic_monthly (server_id, period, in_bytes, out_bytes, last_in_total, last_out_total) VALUES ('s3', '2026-12-01', 1, 2, 10, 20)`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = raw.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("迁移 006 失败: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	nov, err := s.GetTraffic(ctx, "s1", "2026-11-01")
+	if err != nil || nov.LastBootID != "" {
+		t.Fatalf("历史周期不应被回填 boot_id: %+v %v", nov, err)
+	}
+	dec, err := s.GetTraffic(ctx, "s1", "2026-12-01")
+	if err != nil || dec.LastBootID != "boot-abc" {
+		t.Fatalf("最新周期应回填 boot_id: %+v %v", dec, err)
+	}
+	for _, id := range []string{"s2", "s3"} {
+		row, err := s.GetTraffic(ctx, id, "2026-12-01")
+		if err != nil || row.LastBootID != "" {
+			t.Fatalf("%s 不应有 boot_id: %+v %v", id, row, err)
+		}
 	}
 }
 

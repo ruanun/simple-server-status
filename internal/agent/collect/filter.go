@@ -3,8 +3,15 @@ package collect
 
 import "strings"
 
-// DefaultNICExclude 默认排除的虚拟网卡名称前缀（参考 nezha；vethernet、loopback 为 Windows 虚拟网卡），全部小写存放
-var DefaultNICExclude = []string{"tun", "docker", "veth", "br-", "vmbr", "vnet", "kube", "vethernet", "loopback"}
+// DefaultNICExclude 默认排除的虚拟网卡名称前缀（参考 nezha；zt/zerotier/tailscale/wg 等为常见组网与隧道网卡，
+// vethernet、loopback 为 Windows 虚拟网卡），全部小写存放
+var DefaultNICExclude = []string{
+	"tun", "tap", "utun",
+	"zt", "zerotier", "tailscale", "wg",
+	"docker", "veth", "br-", "vmbr", "vnet", "virbr",
+	"kube", "cni", "flannel", "cali", "cilium", "podman", "lxc", "lxd", "dummy",
+	"vethernet", "loopback",
+}
 
 // defaultNICExact 默认排除的回环网卡（Linux lo、macOS lo0），按名称精确匹配（不区分大小写），
 // 避免前缀 lo 误伤 Windows 上的 "Local Area Connection" 等物理网卡；与默认前缀列表一同被自定义 exclude 替换

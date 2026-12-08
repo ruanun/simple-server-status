@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/ruanun/simple-server-status/internal/dashboard/metric"
 	"github.com/ruanun/simple-server-status/internal/dashboard/store"
+	"github.com/ruanun/simple-server-status/internal/dashboard/traffic"
 	"github.com/ruanun/simple-server-status/internal/proto"
 )
 
@@ -364,7 +365,7 @@ func TestPublicStats(t *testing.T) {
 	hidden := e.addServer(store.Server{Name: "h", Hidden: true})
 	ctx := context.Background()
 	for _, v := range []uint64{100, 400} { // 3/15：+300
-		if err := e.api.Traffic.Add(ctx, s.ID, 1, "", v, v); err != nil {
+		if err := e.api.Traffic.Add(ctx, s.ID, 1, traffic.Sample{InTotal: v, OutTotal: v}); err != nil {
 			t.Fatal(err)
 		}
 	}

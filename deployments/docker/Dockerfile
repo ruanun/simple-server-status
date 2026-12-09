@@ -23,7 +23,7 @@ ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/sss-dashboard ./cmd/sss-dashboard
 
-FROM alpine:3.22
+FROM alpine:3.25
 RUN apk add --no-cache tzdata ca-certificates \
     && addgroup -S -g 1000 sss && adduser -S -D -H -u 1000 -G sss sss \
     && mkdir -p /app/data && chown sss:sss /app/data

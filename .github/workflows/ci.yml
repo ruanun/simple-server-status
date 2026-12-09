@@ -183,8 +183,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
       - name: 前端依赖漏洞扫描（pnpm audit）
         working-directory: web
         run: pnpm audit --audit-level=high

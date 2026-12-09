@@ -3,7 +3,7 @@
 # 构建（在仓库根目录）：docker build -f deployments/docker/Dockerfile -t sssd:dev .
 
 # 前端与 Go 编译都在构建机原生架构上执行，多架构构建时只交叉编译 Go
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 RUN npm install -g pnpm@10
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./

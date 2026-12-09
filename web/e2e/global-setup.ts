@@ -32,10 +32,16 @@ async function call<T>(method: string, p: string, token?: string, body?: unknown
 /** 编译并启动 Dashboard（嵌入刚构建的前端）与一个真实 Agent，返回清理函数 */
 export default async function globalSetup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sss-e2e-'))
-  const dashboard = path.join(tmp, `sss-dashboard${EXE}`)
-  const agent = path.join(tmp, `sss-agent${EXE}`)
-  execFileSync('go', ['build', '-o', dashboard, './cmd/sss-dashboard'], { cwd: REPO, stdio: 'inherit' })
-  execFileSync('go', ['build', '-o', agent, './cmd/sss-agent'], { cwd: REPO, stdio: 'inherit' })
+  const prebuiltDashboard = process.env.SSS_E2E_DASHBOARD_BIN
+  const prebuiltAgent = process.env.SSS_E2E_AGENT_BIN
+  const dashboard = prebuiltDashboard && fs.existsSync(prebuiltDashboard) ? prebuiltDashboard : path.join(tmp, `sss-dashboard${EXE}`)
+  const agent = prebuiltAgent && fs.existsSync(prebuiltAgent) ? prebuiltAgent : path.join(tmp, `sss-agent${EXE}`)
+  if (dashboard !== prebuiltDashboard) {
+    execFileSync('go', ['build', '-o', dashboard, './cmd/sss-dashboard'], { cwd: REPO, stdio: 'inherit' })
+  }
+  if (agent !== prebuiltAgent) {
+    execFileSync('go', ['build', '-o', agent, './cmd/sss-agent'], { cwd: REPO, stdio: 'inherit' })
+  }
 
   const procs: ChildProcess[] = []
   procs.push(

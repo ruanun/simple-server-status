@@ -5,6 +5,11 @@ on:
     branches: [master, develop]
   pull_request:
     branches: [master, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
   contents: read
@@ -13,31 +18,37 @@ jobs:
   go:
     name: Go 检查与测试
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '1.26.x'
-      - name: 安装 golangci-lint
-        run: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.14.0
       - name: golangci-lint
-        run: golangci-lint run --timeout=5m ./...
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14.0
+          args: --timeout=5m ./...
+      - name: 格式检查（golangci-lint fmt）
+        run: golangci-lint fmt --diff
+      - name: 检查 go.mod / go.sum 整洁
+        run: go mod tidy && git diff --exit-code go.mod go.sum
       - name: go vet
         run: go vet ./...
-      - name: go test
-        run: go test ./...
-      - name: 竞态检测
+      - name: 单元测试与竞态检测
         run: go test -race ./...
-      - name: 交叉编译 Agent
+      - name: 交叉编译 Agent 与 Dashboard
         run: |
-          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/sss-agent
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/sss-agent
-          GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./cmd/sss-agent
-          GOOS=linux GOARCH=arm GOARM=7 go build -o /dev/null ./cmd/sss-agent
+          for pair in windows/amd64 darwin/arm64 freebsd/amd64 linux/arm/7; do
+            IFS=/ read -r goos goarch goarm <<< "$pair"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" go build -o /dev/null ./cmd/sss-agent
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" go build -o /dev/null ./cmd/sss-dashboard
+          done
 
   web:
     name: 前端检查、构建与端到端测试
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -57,28 +68,52 @@ jobs:
       - name: 类型检查、Lint、单元测试
         working-directory: web
         run: pnpm typecheck && pnpm lint && pnpm test && pnpm test:scripts
-      - name: 全新构建（make build）
-        run: make build
+      - name: 构建前端与 Go 二进制
+        run: |
+          pnpm --dir web build
+          go build -trimpath -o bin/sss-agent ./cmd/sss-agent
+          go build -trimpath -o bin/sss-dashboard ./cmd/sss-dashboard
       - name: 入口包体预算
         working-directory: web
         run: pnpm check:bundle
+      - name: 读取 Playwright 版本
+        id: pw
+        working-directory: web
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: 缓存 Playwright 浏览器
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - name: 安装 Playwright Chromium
         working-directory: web
-        run: pnpm exec playwright install --with-deps chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            pnpm exec playwright install-deps chromium
+          else
+            pnpm exec playwright install --with-deps chromium
+          fi
       - name: 端到端测试
         working-directory: web
-        run: pnpm test:e2e
+        env:
+          SSS_E2E_DASHBOARD_BIN: ${{ github.workspace }}/bin/sss-dashboard
+          SSS_E2E_AGENT_BIN: ${{ github.workspace }}/bin/sss-agent
+        run: pnpm exec playwright test
       - name: 上传 Playwright 报告
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-results
-          path: web/test-results
+          path: |
+            web/test-results
+            web/playwright-report
           retention-days: 7
 
   scripts:
     name: 安装脚本（Linux）
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
@@ -87,15 +122,16 @@ jobs:
         run: bash scripts/install-agent.test.sh
 
   windows:
-    name: Windows（Agent 服务与安装脚本）
+    name: Windows（Agent 与安装脚本）
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '1.26.x'
       - name: Agent 测试
-        run: go test ./cmd/sss-agent/...
+        run: go test ./cmd/sss-agent/... ./internal/agent/...
       - name: 安装脚本测试（PowerShell 7）
         shell: pwsh
         run: ./scripts/install-agent.test.ps1
@@ -103,9 +139,26 @@ jobs:
         shell: powershell
         run: ./scripts/install-agent.test.ps1
 
+  docker:
+    name: Docker 镜像构建校验
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deployments/docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   release-config:
     name: 检查 GoReleaser 配置
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: goreleaser/goreleaser-action@v7
@@ -114,23 +167,24 @@ jobs:
           args: check
 
   security:
-    name: 安全扫描
+    name: 依赖漏洞扫描
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '1.26.x'
-      - name: gosec
-        uses: securego/gosec@v2.29.0
+      - name: Go 依赖漏洞扫描（govulncheck）
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - uses: pnpm/action-setup@v6
         with:
-          args: '-fmt sarif -out results.sarif ./...'
-        continue-on-error: true
-      - name: 上传 SARIF
-        if: always() && hashFiles('results.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+          version: 10
+      - uses: actions/setup-node@v7
         with:
-          sarif_file: results.sarif
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: 前端依赖漏洞扫描（pnpm audit）
+        working-directory: web
+        run: pnpm audit --audit-level=high

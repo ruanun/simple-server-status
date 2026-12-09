@@ -3,7 +3,7 @@
 # 构建（在仓库根目录）：docker build -f deployments/docker/Dockerfile -t sssd:dev .
 
 # 前端与 Go 编译都在构建机原生架构上执行，多架构构建时只交叉编译 Go
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 RUN npm install -g pnpm@10
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -23,7 +23,7 @@ ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/sss-dashboard ./cmd/sss-dashboard
 
-FROM alpine:3.22
+FROM alpine:3.25
 RUN apk add --no-cache tzdata ca-certificates \
     && addgroup -S -g 1000 sss && adduser -S -D -H -u 1000 -G sss sss \
     && mkdir -p /app/data && chown sss:sss /app/data

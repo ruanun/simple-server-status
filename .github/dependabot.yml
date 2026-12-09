@@ -12,6 +12,10 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    ignore:
+      # typescript-eslint 暂不支持 TypeScript 7.0
+      - dependency-name: typescript
+        versions: [">= 7.0.0"]
     groups:
       web-minor-patch:
         update-types: [minor, patch]

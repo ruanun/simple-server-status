@@ -5,6 +5,13 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 并且本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.1] - 2026-12-09
+
+- 流量统计修复：Agent 默认排除网卡补充 `zt`、`zerotier`、`tailscale`、`wg`、`tap`、`utun`、`virbr`、`cni`、`flannel`、`cali`、`cilium`、`podman`、`lxc`、`lxd`、`dummy` 前缀，并改为按单张网卡累计增量；Dashboard 迁移 006 为 `traffic_monthly` 新增 `last_boot_id` 并从已有静态信息回填，结合开机标识（及无开机标识时的运行时长）区分主机重启与非重启计数回退，避免虚拟网卡启停或 Agent 升级时把历史累计流量重复计入。
+- 登录页：不再预填默认用户名。
+- 依赖与安全：升级前端依赖（`typescript 6.0`、`vitest 5.1`、`i18next 27`、`react-i18next 18`、`@hookform/resolvers 7`、`jsdom 31`、`zod 4.6.7`、`vite 6.4.6` 等）、Go 依赖（`gin 1.12.0`、`quic-go 0.59.1`、`modernc.org/sqlite 1.64.0`、`gopsutil 4.26.11` 等）以及 Docker 基础镜像（`node:26-alpine`、`alpine:3.25`），安全扫描与 Dependabot 已知漏洞清零。
+- CI 与发布：补充 `golangci-lint fmt --diff`、`go mod tidy`、Windows 采集层测试、Docker 构建校验、`govulncheck` + `pnpm audit` 扫描、Dependabot 配置与发版前校验门禁。
+
 ## [2.0.0] - 2026-10-20
 
 整体重写，不兼容 1.x 的配置与数据，升级步骤见 [部署 · 从 1.x 升级](docs/deployment.md#从-1x-升级)。

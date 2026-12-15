@@ -16,8 +16,8 @@ require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/spf13/cobra v1.10.2
-	golang.org/x/crypto v0.60.0
-	golang.org/x/image v0.48.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/image v0.49.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -51,8 +51,8 @@ require (
 	github.com/ugorji/go/codec v1.3.2 // indirect
 	go.mongodb.org/mongo-driver/v2 v2.5.0 // indirect
 	golang.org/x/arch v0.32.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
@@ -68,5 +68,5 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
